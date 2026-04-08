@@ -1,0 +1,533 @@
+---
+title: |
+  \begin{center}
+  \textbf{Predicting Coronary Heart Disease Risk Using \\
+  Multiple Logistic Regression}
+  \end{center} \
+subtitle: "Lab Project | STAT 6106 - Statistical Inference for Data Analytics"
+author: "\\textbf{Anthony Jairam} \\\n 816008250"
+date: "Sun. 12\\textsuperscript{th} April, 2026"
+output:
+  pdf_document:
+    number_sections: true
+    latex_engine: xelatex
+    toc: true
+bibliography: references.bib
+monofont: "Fira Code"
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  cache = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 6,
+  fig.height = 4
+)
+```
+\newpage
+# Introduction
+
+## Background
+Cardiovascular disease (CVD) remains the leading cause of mortality worldwide,
+accounting for an estimated 17.9 million deaths annually [@WHO2021]. Among the
+spectrum of cardiovascular conditions, coronary heart disease (CHD) represents a 
+disproportionate share of this burden [@Roth2020].
+Early identification of high-risk individuals is therefore a critical public health
+priority, as timely intervention through lifestyle modification or clinical
+treatment can significantly reduce patient outcomes.
+
+This study utilises the **`SAheart`** dataset, a sample of 462 male
+residents from a high-risk region of the Western Cape, South Africa [@Rousseauw1983]. 
+The built-in `R` dataset
+was originally collected to identify risk factors associated with CHD from a
+population where many risk factors were usually managed after disease onset.
+
+We will explore using a multiple logistic regression model to output a CHD risk prediction,
+providing interpretable coefficient estimates that quantify the individual
+contribution of each risk factor [@Hosmer2013].
+
+## Problem Statement and Objectives
+
+The primary objective of this study is to build a significant multiple logistic
+regression model to estimate the probability of a CHS event
+based on a set of clinical and lifestyle predictors, including tobacco use, LDL
+cholesterol, family history, and age. Specifically, this study aims to:
+
+1. Identify the subset of the available predictors which significantly contribute
+   to the likelihood of CHD.
+2. Quantify the impact of these risk factors by fitting a multiple logistic
+   regression model.
+3. Justify model reduction using Likelihood Ratio Tests (LRT) to arrive at the
+   most parsimonious significant model.
+4. Evaluate predictive accuracy using k-fold cross-validation to assess
+   generalisability beyond the training data.
+
+
+## Data Description
+
+The `SAheart` (South African Hearth Disease Data) dataset contains
+retrospective data from a sample of 462 male residents in a high-risk region of
+the Western Cape, South Africa [@Rousseauw1983]. The response variable is `chd`
+(coronary heart disease), a binary variable taking the value 1 if the subject has
+CHD and 0 otherwise. The response variable and 9 predictor variables are described in Table 1 below.
+
+```{=latex}
+\begin{table}[h]
+\centering
+\caption{Description of variables in the \texttt{SAheart} dataset}
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{p{2.5cm} p{2.5cm} p{10cm}}
+\hline
+\textbf{Variable} & \textbf{Type} & \textbf{Description} \\
+\hline
+\texttt{sbp}       & Continuous  & Systolic blood pressure \\
+\texttt{tobacco}   & Continuous  & Cumulative tobacco use (kg) \\
+\texttt{ldl}       & Continuous  & Low-density lipoprotein cholesterol \\
+\texttt{adiposity} & Continuous  & Adiposity index \\
+\texttt{famhist}   & Categorical & Family history of heart disease (Present/Absent) \\
+\texttt{typea}     & Continuous  & Type-A behaviour score \\
+\texttt{obesity}   & Continuous  & Obesity index \\
+\texttt{alcohol}   & Continuous  & Current alcohol consumption \\
+\texttt{age}       & Continuous  & Age at onset \\
+\hline
+\texttt{chd}       & Binary      & Coronary heart disease status (1 = CHD, 0 = No CHD) \\
+\hline
+\end{tabular}
+\end{table}
+```
+
+## Methodology
+
+As the response variable `chd` is binary, Multiple Logistic Regression is chosen as the
+appropriate generalized linear model. The model estimates the probability $p$ of CHD
+using the logit link function:
+
+$$\ln\left(\frac{p}{1-p}\right) = \beta_0 + \sum_{i=1}^{k} \beta_i x_i$$
+
+
+where $\beta_0$ is the intercept and $\beta_1, \dots, \beta_k$ are the regression
+coefficients corresponding to each predictor $x_1, \dots, x_k$. The parameters
+are estimated using Maximum Likelihood Estimation (MLE), and model selection is
+performed via Likelihood Ratio Tests (LRT) and Wald tests.
+
+# Model Building
+
+## Descriptive Statistics
+We begin by loading the necessary libraries and the `SAheart` dataset, followed by an
+initial exploratory data analysis to understand the distribution of the response variable
+and the relationships among the predictors.\newline
+
+```{r libraries}
+# import libraries
+library(bestglm)
+library(boot)
+library(skimr)
+library(corrplot)
+```
+
+```{r load-data}
+# Load SAheart dataset
+
+data(SAheart)
+head(SAheart)
+```
+
+```{r}
+# Summary statistics
+
+skim(SAheart)
+```
+
+```{r preprocessing}
+SAheart$famhist <- as.factor(SAheart$famhist) # Convert famhist to factor
+SAheart$chd <- as.integer(SAheart$chd)        # Confirm chd is integer (0/1)
+
+# Check for missing values
+cat("Total missing values:", sum(is.na(SAheart)), "\n")
+
+# Dimensions
+cat("Rows:", nrow(SAheart), "| Columns:", ncol(SAheart), "\n")
+```
+
+\newpage
+
+## Data Visualization
+```{r chd-distribution}
+# Distribution of CHD cases
+chd_counts <- table(SAheart$chd)
+chd_pct    <- round(prop.table(chd_counts) * 100, 1)
+
+bp <- barplot(
+  chd_counts,
+  names.arg = c("No CHD (0)", "CHD (1)"),
+  col       = c("#9FE1CB", "#F5C4B3"),
+  main      = "Distribution of Coronary Heart Disease",
+  ylab      = "Frequency",
+  xlab      = "CHD Status",
+  ylim      = c(0, max(chd_counts) * 1.15)
+)
+
+text(
+  x      = bp,
+  y      = chd_counts + 20,
+  labels = paste0(chd_pct, "%"),
+)
+```
+
+\newpage
+```{r fig.width=6, fig.height=5}
+# Boxplots of continuous predictors by CHD status and set title
+par(mfrow = c(2, 4),oma = c(3, 0, 3, 0), mar = c(4, 4, 2, 1), mgp = c(2.5, 1, 0))
+
+continuous <- c("sbp", "tobacco", "ldl", "adiposity", 
+                "typea", "obesity", "alcohol", "age")
+
+for (var in continuous) {
+  boxplot(
+    SAheart[[var]] ~ SAheart$chd,
+    names = c("No CHD", "CHD"),
+    col   = c("#9FE1CB", "#F5C4B3"),
+    main  = var,
+    ylab  = var,
+    xlab  = "Status",
+  )
+}
+mtext("\nDistribution of Continuous Predictors by CHD Status\n", outer = TRUE, cex = 1, font = 2)
+```
+
+The boxplots suggest that individuals with CHD tend to have higher values of `tobacco`, `ldl`, `typea`, and `age` compared to those without CHD, while the distributions of `sbp`, `adiposity`, `obesity`, and `alcohol` appear more similar across CHD status.
+\newline
+
+```{r fig.width=6, fig.height=5}
+# Correlation Among Continuous Predictors
+
+continuous_vars <- SAheart[, c("sbp","tobacco","ldl","adiposity",
+                                "typea","obesity","alcohol","age")]
+
+cor_matrix <- cor(continuous_vars)
+
+corrplot(
+  cor_matrix,
+  
+  method      = "color",
+  addCoef.col = "black",
+  tl.col      = "black",
+  tl.cex      = 0.8,
+  tl.srt      = 45,
+  number.cex  = 0.7,
+  title       = "Correlation Matrix of Continuous Predictors",
+  mar         = c(0, 0, 3, 0)
+)
+```
+
+\newpage
+## Logistic Regression Model Fitting
+A multiple logistic regression model was fitted using all nine predictor
+variables, with `chd` as the binary response. The model takes the form:
+
+$$\log\left(\frac{p}{1-p}\right) = \beta_0 + \beta_1 x_1 + \beta_2 x_2 +
+\cdots + \beta_9 x_9$$
+
+where $p = P(\text{CHD} = 1 \mid x_1, \ldots, x_9)$ and the parameters
+$\beta_0, \beta_1, \ldots, \beta_9$ are estimated via maximum likelihood
+estimation.
+
+```{r model-fitting}
+full_model <- glm(chd ~ ., data = SAheart, family = binomial)
+summary(full_model)
+```
+The full model yields a residual deviance of `r round(full_model$deviance, 2)`
+on `r full_model$df.residual` degrees of freedom, compared to a null deviance
+of `r round(full_model$null.deviance, 2)` on `r full_model$df.null` degrees of
+freedom. This reduction of
+`r round(full_model$null.deviance - full_model$deviance, 2)` on
+`r full_model$df.null - full_model$df.residual` degrees of freedom indicates
+that the predictors collectively contribute significant explanatory power. The
+AIC of the full model is `r round(AIC(full_model), 2)`.
+
+
+## Wald Tests
+
+The the Wald test is used to test the significance of each regression coefficient,
+$B_j$. The summary output reports a Wald $z$-test for each coefficient, testing:
+
+$$H_0: \beta_j = 0 \quad \text{vs} \quad H_1: \beta_j \neq 0$$
+
+for $j = 1, 2, \ldots, 9$, at significance level $\alpha = 0.05$. Predictors
+with $p$-value $> 0.05$ are candidates for removal from the model.
+```{r wald-tests}
+# Extract coefficient table
+coef_table <- coef(summary(full_model))
+print(coef_table)
+```
+
+
+Significant predictors at $\alpha = 0.05$
+```{r}
+# Identify significant predictors
+significant <- coef_table[coef_table[, 4] < 0.05, ]
+knitr::kable(significant, digits = 4)
+```
+
+
+Non-significant predictors at $\alpha = 0.05$
+```{r}
+# Identify non-significant predictors
+non_significant <- coef_table[coef_table[, 4] >= 0.05, ]
+knitr::kable(non_significant, digits = 4)
+```
+From the Wald tests, five predictors are significant at $\alpha = 0.05$:
+`tobacco` ($p =$ `r round(coef_table["tobacco", 4], 4)`),
+`ldl` ($p =$ `r round(coef_table["ldl", 4], 4)`),
+`famhistPresent` ($p =$ `r format(coef_table["famhistPresent", 4], scientific = TRUE, digits = 3)`),
+`typea` ($p =$ `r round(coef_table["typea", 4], 4)`), and
+`age` ($p =$ `r format(coef_table["age", 4], scientific = TRUE, digits = 3)`).
+Therefore we reject $H_0$ for these predictors, indicating that they are
+significantly associated with CHD risk.
+
+Four predictors: `sbp` ($p =$ `r round(coef_table["sbp", 4], 4)`),
+`adiposity` ($p =$ `r round(coef_table["adiposity", 4], 4)`),
+`obesity` ($p =$ `r round(coef_table["obesity", 4], 4)`), and
+`alcohol` ($p =$ `r round(coef_table["alcohol", 4], 4)`) are not
+significant and therefore are candidates for removal therefore we fail to reject $H_0$ for these predictors.
+
+## Odds Ratios
+The odds ratio (OR) for each significant predictor is calculated as $e^{\hat{ \beta}_j}$, which quantifies the change in odds of CHD associated with a one-unit increase in the predictor, holding all other variables constant.
+
+```{r odds-ratios}
+# Calculate odds ratios and 95% confidence intervals
+or_full <- exp(cbind(OR = coef(full_model), confint(full_model)))
+round(or_full, 4)
+```
+The odds ratios for the significant predictors indicate the multiplicative change in odds of CHD for a one-unit increase in each predictor. For example, an OR of `r round(or_full["tobacco", "OR"], 4)` for `tobacco` suggests that each additional kilogram of tobacco use is associated with a `r round((or_full["tobacco", "OR"] - 1) * 100, 2)`% increase in the odds of developing CHD, holding all other factors constant.
+
+
+# Model Reduction
+Based on the Wald tests conducted on the full model, four predictors above were found
+to be non-significant (`sbp`, `adiposity`, `obesity`, `alcohol`). These
+predictors are removed and a reduced model is fitted retaining only the five significant predictors: `tobacco`, `ldl`, `famhist`, `typea`, and `age`.
+
+The reduced model therefore takes the form:
+
+$$\log\left(\frac{\hat{p}}{1-\hat{p}}\right) = \hat{\beta}_0 +
+\hat{\beta}_1\,\texttt{tobacco} + \hat{\beta}_2\,\texttt{ldl} +
+\hat{\beta}_3\,\texttt{famhistPresent} + \hat{\beta}_4\,\texttt{typea} +
+\hat{\beta}_5\,\texttt{age}$$
+
+```{r reduced-model}
+reduced_model <- glm(
+  chd ~ tobacco + ldl + famhist + typea + age,
+  data   = SAheart,
+  family = binomial
+)
+
+reduced_model
+```
+
+```{r}
+
+summary(reduced_model)
+```
+
+## Likelihood Ratio Test
+To assess whether the reduced model is adequate relative to the full model, we perform a Likelihood Ratio Test. The hypotheses for the LRT are:
+
+$$H_0: \text{reduced model is adequate} \quad \text{vs} \quad
+H_1: \text{full model is required}$$
+
+The test follows a chi-squared distribution and rejects $H_0$ when:
+
+1. The test statistic, $\chi^2 \ge \chi^2_{\alpha,1}$ 
+2. The p-value $\le \alpha$
+
+The test statistic is calculated as:
+
+$$\chi^2 = -2\ln\left[\frac{\mathcal{L}(\text{reduced})}
+{\mathcal{L}(\text{full})}\right]$$
+
+with degrees of freedom $k - r$, where $k = 10$ (full model coefficients
+including intercept) and $r = 6$ (reduced model coefficients including
+intercept), giving $df = 4$.\newline
+
+```{r lrt}
+chi_sq <- reduced_model$deviance - full_model$deviance
+df     <- reduced_model$df.residual - full_model$df.residual
+
+cat("Chi-squared:", round(chi_sq, 2), "\n")
+cat("Degrees of freedom:", df, "\n")
+```
+
+
+```{r}
+# Critical value at alpha = 0.05
+crit_val <- qchisq(0.95, df)
+cat("Critical value:      ", round(crit_val, 4), "\n")
+
+# p-value
+p_lrt <- pchisq(chi_sq, df, lower.tail = FALSE)
+cat("p-value:             ", round(p_lrt, 4), "\n")
+```
+
+Since the calculated statistic, $\chi_{\text{calc}}^2$ (`r round(chi_sq, 2)`) $<\chi^2_{\alpha,1}$
+(`r round(crit_val, 4)`), and the $p$-value (`r round(p_lrt, 4)`) $>0.05$, we **fail to reject the null hypothesis $H_0$**.
+
+This indicates that the reduced model is adequate and there is no significant loss of fit compared to the full model. Therefore, the reduced model with five predictors is preferred for its parsimony without sacrificing explanatory power.
+
+## Model Adequacy
+
+The coefficient of determination, $R^2$ is calculated by:
+
+$$R^2 = 1 - \frac{\text{Residual deviance}}{\text{Null deviance}}$$
+
+```{r adequacy}
+# R-squared for both models
+R2_full    <- 1 - (full_model$deviance / full_model$null.deviance)
+R2_reduced <- 1 - (reduced_model$deviance / reduced_model$null.deviance)
+
+cat("R-squared (Full Model):     ", round(R2_full, 4), "\n",
+"R-squared (Reduced Model): ", round(R2_reduced, 4), "\n")
+```
+
+We then use the Akaike Information Criterion (AIC) to compare the full and reduced models. A lower AIC value indicates a better balance of model fit and complexity, with a penalty for including unnecessary predictors.
+
+```{r}
+# AIC comparison
+cat("\nAIC (full):     ", round(AIC(full_model), 4), "\n",
+    "AIC (reduced): ", round(AIC(reduced_model), 4), "\n")
+```
+
+A lower AIC in the reduced model provides further evidence that the
+simpler model is preferred.
+
+
+\newpage
+## Odds Ratios for Reduced Model
+```{r odds-ratios-reduced}
+or_reduced <- exp(cbind(OR = coef(reduced_model), confint(reduced_model)))
+round(or_reduced, 4)
+```
+
+All five predictors retained in the reduced model have odds ratios $> 1$ 
+with 95% confidence intervals that do not cross 1.0, confirming a statistically 
+significant positive association with CHD risk.
+
+Notably, `famhistPresent` demonstrates the strongest association. 
+Individuals with a family history of heart disease have approximately 
+`r round(or_reduced["famhistPresent", "OR"], 2)` times the odds of developing CHD
+compared to those without a family history 
+(95% CI: [`r round(or_reduced["famhistPresent", "2.5 %"], 2)`, 
+`r round(or_reduced["famhistPresent", "97.5 %"], 2)`]), 
+holding all other predictors constant.
+
+Furthermore, the age predictor (OR = `r round(or_reduced["age", "OR"], 4)`) 
+indicates that each additional year of age is associated with an estimated 
+`r round((or_reduced["age", "OR"] - 1) * 100, 2)`% increase in the odds of CHD.
+
+
+# Model Evaluation
+
+## Multicollinearity Check
+
+Before evaluating predictive performance, the reduced model is examined for
+multicollinearity among predictors using the Variance Inflation Factor (VIF).
+A VIF exceeding 10 is generally considered indicative of problematic
+collinearity.
+
+```{r vif}
+library(car)
+cat("Variance Inflation Factors  (VIF):\n")
+vif(reduced_model)
+```
+
+All VIF values below 10 indicate that multicollinearity is not a concern in
+the reduced model, and the coefficient estimates can be interpreted with
+confidence.
+
+## Cross-Validation
+To evaluate the model's out-of-sample predictive performance, $k$-fold 
+cross-validation was employed. A value of $k = 10$ was explicitly chosen to 
+strike an optimal balance in the bias-variance trade-off; it avoids the high 
+variance associated with Leave-One-Out Cross-Validation (LOOCV) while minimizing
+the bias introduced by smaller values of $k$.
+
+10-fold cross-validation divides the dataset into $k = 10$ random subsets.
+At each iteration, one fold is held out as the test set and the model is
+trained on the remaining $k - 1$ folds. This is repeated until every
+observation has appeared in the holdout set exactly once. The CV estimate
+of mean squared prediction error is:
+
+$$\text{CV}_{(k)} = \frac{1}{k} \sum_{i=1}^{k} \text{MSE}_i$$
+
+
+```{r cross-validation}
+# for reproducibility 
+set.seed(6106)
+
+cv_result <- cv.glm(
+  data   = SAheart,
+  glmfit = reduced_model,
+  K      = 10,
+)
+
+cat("Raw CV error (delta[1]):           ", round(cv_result$delta[1], 4), "\t",
+    "Bias-corrected CV error (delta[2]):", round(cv_result$delta[2], 4), "\n")
+```
+
+The raw CV error (`delta[1]`) is the direct mean squared prediction error
+across the 10 folds, while the bias-corrected estimate (`delta[2]`) adjusts
+for the slight downward bias introduced by training on a reduced sample in
+each fold. A value of approximately `r round(cv_result$delta[2], 4)`
+indicates the model has reasonable predictive accuracy, suggesting the
+reduced model generalises adequately to unseen data.
+
+# Conclusion
+
+
+
+This study set out to build a parsimonious logistic regression model for
+predicting coronary heart disease risk from clinical and lifestyle predictors
+in the `SAheart` dataset. A significant multiple logistic regression model
+was obtained by reducing the initial full model of nine predictors to a
+parsimonious model of five. The full model was:
+
+\begin{align*}
+\log\left(\frac{\hat{p}}{1-\hat{p}}\right) = &\; `r round(coef(full_model)[1], 4)` + `r round(coef(full_model)["sbp"], 4)`\,\texttt{sbp} + `r round(coef(full_model)["tobacco"], 4)`\,\texttt{tobacco} + `r round(coef(full_model)["ldl"], 4)`\,\texttt{ldl} \\
+&+ `r round(coef(full_model)["adiposity"], 4)`\,\texttt{adiposity} + `r round(coef(full_model)["famhistPresent"], 4)`\,\texttt{famhistPresent} + `r round(coef(full_model)["typea"], 4)`\,\texttt{typea} \\
+&+ `r round(coef(full_model)["obesity"], 4)`\,\texttt{obesity} + `r round(coef(full_model)["alcohol"], 4)`\,\texttt{alcohol} + `r round(coef(full_model)["age"], 4)`\,\texttt{age}
+\end{align*}
+
+Following Wald tests and a Likelihood Ratio Test ($\chi^2 =$ `r round(chi_sq, 2)`,
+$df =$ `r df`, $p =$ `r round(p_lrt, 4)`), the non-significant predictors
+`sbp`, `adiposity`, `obesity`, and `alcohol` were removed, yielding the
+reduced model:
+
+\begin{align*}
+\log\left(\frac{\hat{p}}{1-\hat{p}}\right) = &\;
+`r round(coef(reduced_model)[1], 4)` +
+`r round(coef(reduced_model)["tobacco"], 4)`\,\texttt{tobacco} +
+`r round(coef(reduced_model)["ldl"], 4)`\,\texttt{ldl} \\
+&+ `r round(coef(reduced_model)["famhistPresent"], 4)`\,\texttt{famhistPresent} +
+`r round(coef(reduced_model)["typea"], 4)`\,\texttt{typea} +
+`r round(coef(reduced_model)["age"], 4)`\,\texttt{age}
+\end{align*}
+
+By quantifying the impact of these factors, we found that family history
+had the most substantial effect, more than doubling the odds of CHD. 
+The model's predictive accuracy was evaluated using 10-fold cross-validation,
+yielding a bias-corrected MSE of `r round(cv_result$delta[2], 4)`, 
+indicating the model generalises adequately to unseen data.
+
+Given a patient's clinical profile, this fitted model can estimate the probability of CHD, enabling clinicians to prioritise early intervention for high-risk individuals. Because the model outputs a probability, a threshold must be chosen in practice to classify patients. While a default threshold of $0.5$ is commonly applied, the optimal threshold involves a tradeoff between Type I error (incorrectly classifying a healthy individual as high-risk) and Type II error (failing to identify a truly high-risk individual). In a clinical context, a Type II error carries greater consequence, suggesting that a threshold below $0.5$ may be preferable to prevent delayed treatment.
+
+Limitations of this study include the retrospective dataset, restriction to male subjects, and the absence of temporal data. Future work could extend this analysis to include interaction terms, apply, or validate the model on a larger, more diverse cohort to enhance generalisability. Overall, this study demonstrates the utility of multiple logistic regression for risk prediction in a clinical context, providing a foundation for more personalised approaches to cardiovascular disease prevention.\newline
+
+
+
+
+
+
+
+
+# References
